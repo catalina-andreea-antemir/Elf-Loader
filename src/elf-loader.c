@@ -44,6 +44,14 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Validate ELF magic bytes - "Not a valid ELF file" + exit code 3 if invalid.
 	 * Validate ELF class is 64-bit (ELFCLASS64) - "Not a 64-bit ELF" + exit code 4 if invalid.
 	 */
+	if (*(char *)elf_contents != '\177' || *(char *)(elf_contents + 1) != 'E' || *(char *)(elf_contents + 2) != 'L' || *(char *)(elf_contents + 3) != 'F') {
+		fprintf(stderr, "Not a valid ELF file\n");
+		exit(3);
+	}
+	if (*(char *)(elf_contents + 4) != 2) {
+		fprintf(stderr, "Not a 64-bit ELF\n");
+		exit(4);
+	}
 
 	/**
 	 * TODO: Load PT_LOAD segments
