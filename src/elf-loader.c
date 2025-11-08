@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <fcntl.h>
+#include <string.h>
 
 void *map_elf(const char *filename)
 {
@@ -59,6 +60,40 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * For each PT_LOAD segment:
 	 * - Map the segments in memory. Permissions can be RWX for now.
 	 */
+	unsigned long long phoff = *(unsigned long long *)(elf_contents + 32);
+	unsigned short phnum = *(unsigned short *)(elf_contents + 56);
+	char *pht = (char *)(elf_contents + phoff);
+
+	for (unsigned short i = 0; i < phnum; i++) {
+		char *pht_ptr = pht + i * 56;
+
+		unsigned int p_type = *(unsigned int *)(pht_ptr);
+		unsigned long long p_offset = *(unsigned long long *)(pht_ptr + 8);
+		unsigned long long p_vaddr = *(unsigned long long *)(pht_ptr + 16);
+		unsigned long long p_filesz = *(unsigned long long *)(pht_ptr + 32);
+		unsigned long long p_memsz = *(unsigned long long *)(pht_ptr + 40);
+
+		if (p_type == 1) {
+			int prot = PROT_READ | PROT_WRITE | PROT_EXEC;
+			int flags = MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED;
+			int page_size = 4096;
+
+			unsigned long long off = p_vaddr % page_size;
+			void *align_addr = (void *)(p_vaddr - off);
+			size_t map_size = (size_t)(((p_memsz + off + page_size - 1) / page_size) * page_size);
+
+			void *mapped_addr = mmap(align_addr, map_size, prot, flags, -1, 0);
+
+			if (mapped_addr == MAP_FAILED) {
+				exit(5);
+			}
+			memcpy((void*)p_vaddr, elf_contents + p_offset, p_filesz);
+			if (p_memsz > p_filesz) {
+				memset((void *)(p_vaddr + p_filesz), 0, (size_t)(p_memsz - p_filesz));
+			}
+
+		}
+	}
 
 	/**
 	 * TODO: Load Memory Regions with Correct Permissions
@@ -66,6 +101,36 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 *	- Set memory permissions according to program header p_flags (PF_R, PF_W, PF_X).
 	 *	- Use mprotect() or map with the correct permissions directly using mmap().
 	 */
+	for (unsigned short i = 0; i < phnum; i++) {
+		char *pht_ptr = pht + i * 56;
+		unsigned int p_type = *(unsigned int *)pht_ptr;
+		unsigned int p_flags = *(unsigned int *)(pht_ptr + 4);
+
+		if (p_type == 1) {
+			int prot = 0;
+			
+			if (p_flags % 2 != 0) {
+				prot |= PROT_EXEC;
+			}
+			if ((p_flags / 2) % 2 != 0) {
+				prot |= PROT_WRITE;
+			}
+			if ((p_flags / 4) % 2 != 0) {
+				prot |= PROT_READ;
+			}
+		
+			unsigned long long p_vaddr = *(unsigned long long *)(pht_ptr + 16);
+			unsigned long long p_memsz = *(unsigned long long *)(pht_ptr + 40);
+			int page_size = 4096;
+			unsigned long long off = p_vaddr % page_size;
+			void *align_addr = (void *)(p_vaddr - off);
+			size_t map_size = (size_t)(((p_memsz + off + page_size - 1) / page_size) * page_size);
+
+			if (mprotect(align_addr, map_size, prot) == -1) {
+				exit(6);
+			}
+		}
+	}
 
 	/**
 	 * TODO: Support Static Non-PIE Binaries with libc
@@ -84,7 +149,9 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 */
 
 	// TODO: Set the entry point and the stack pointer
-	void (*entry)() = NULL;
+	unsigned long long ent = *(unsigned long long *)(elf_contents + 24);
+	void (*entry)() = (void (*)())ent;
+	entry();
 
 	// Transfer control
 	__asm__ __volatile__(
