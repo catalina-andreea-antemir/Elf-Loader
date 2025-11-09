@@ -145,7 +145,94 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Note: Beware of the AT_RANDOM, AT_PHDR entries, the application will crash if you do not set them up properly.
 	 */
 	void *sp = NULL;
+	unsigned long *stack = (unsigned long *)mmap(NULL, STACK, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
+	if (stack == MAP_FAILED) {
+		fprintf(stderr, "mmap failed\n");
+		exit(1);
+	}
+
+	sp = (void *)((unsigned long)stack + STACK);
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
+
+	unsigned char rand_bytes[16];
+
+	for (int i = 0; i < 16; i++)
+		rand_bytes[i] = (unsigned char)(rand() % 256);
+
+	memcpy((void *)((unsigned long)sp - 16), rand_bytes, 16);
+	unsigned long random_addr = (unsigned long)(sp - 16);
+
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = 0;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_NULL;
+
+	sp = (unsigned long  *)sp - 1;
+	*((unsigned long *)sp) = random_addr;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_RANDOM;
+
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = phnum;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_PHNUM;
+
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = phentsize;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_PHENT;
+
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = phdr_vaddr;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_PHDR;
+
+	int envc = 0;
+
+	while (envp[envc] != NULL)
+		envc++;
+
+	unsigned long envp_addrs[envc + 1];
+
+	for (int i = envc - 1; i >= 0; i--) {
+		int len = strlen(envp[i]) + 1;
+
+		sp = (char *)sp - len;
+		memcpy(sp, envp[i], len);
+		envp_addrs[i] = (unsigned long)sp;
+	}
+	envp_addrs[envc] = 0;
+
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
+
+	unsigned long argv_addrs[argc + 1];
+
+	for (int i = argc - 1; i >= 0; i--) {
+		int len = strlen(argv[i]) + 1;
+
+		sp = (char *)sp - len;
+		memcpy(sp, argv[i], len);
+		argv_addrs[i] = (unsigned long)sp;
+	}
+	argv_addrs[argc] = 0;
+
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
+
+	for (int i = envc; i >= 0; i--) {
+		sp = (unsigned long *)sp - 1;
+		*((unsigned long *)sp) = envp_addrs[i];
+	}
+
+	for (int i = argc; i >= 0; i--) {
+		sp = (unsigned long *)sp - 1;
+		*((unsigned long *)sp) = argv_addrs[i];
+	}
+
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = (unsigned long)argc;
+
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
 
 	/**
 	 * TODO: Support Static PIE Executables
