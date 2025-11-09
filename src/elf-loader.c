@@ -153,7 +153,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	}
 
 	sp = (void *)((unsigned long)stack + STACK);
-	sp = (void *)((unsigned long)sp & ~15UL);
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
 
 	unsigned char rand_bytes[16];
 
@@ -188,6 +188,11 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	sp = (unsigned long *)sp - 1;
 	*((unsigned long *)sp) = AT_PHDR;
 
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = PAGE;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_PAGESZ;
+
 	int envc = 0;
 
 	while (envp[envc] != NULL)
@@ -204,7 +209,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	}
 	envp_addrs[envc] = 0;
 
-	sp = (void *)((unsigned long)sp & ~7UL);
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
 
 	unsigned long argv_addrs[argc + 1];
 
@@ -217,7 +222,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	}
 	argv_addrs[argc] = 0;
 
-	sp = (void *)((unsigned long)sp & ~7UL);
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
 
 	for (int i = envc; i >= 0; i--) {
 		sp = (unsigned long *)sp - 1;
@@ -232,7 +237,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	sp = (unsigned long *)sp - 1;
 	*((unsigned long *)sp) = (unsigned long)argc;
 
-	sp = (void *)((unsigned long)sp & ~15UL);
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
 
 	/**
 	 * TODO: Support Static PIE Executables
