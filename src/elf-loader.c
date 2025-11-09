@@ -9,6 +9,10 @@
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <string.h>
+#include <elf.h>
+
+#define PAGE 4096
+#define STACK 8 * 1024 * 1024 //folosim 8MB pt stiva (Linux standard)
 
 void *map_elf(const char *filename)
 {
@@ -63,9 +67,11 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	unsigned long long phoff = *(unsigned long long *)(elf_contents + 32);
 	unsigned short phnum = *(unsigned short *)(elf_contents + 56);
 	char *pht = (char *)(elf_contents + phoff);
+	unsigned long long phdr_vaddr = 0;
+	unsigned short phentsize = *(unsigned short *)(elf_contents + 54);
 
 	for (unsigned short i = 0; i < phnum; i++) {
-		char *pht_ptr = pht + i * 56;
+		char *pht_ptr = pht + i * phentsize;
 
 		unsigned int p_type = *(unsigned int *)(pht_ptr);
 		unsigned long long p_offset = *(unsigned long long *)(pht_ptr + 8);
@@ -76,11 +82,10 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 		if (p_type == 1) {
 			int prot = PROT_READ | PROT_WRITE | PROT_EXEC;
 			int flags = MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED;
-			int page_size = 4096;
 
-			unsigned long long off = p_vaddr % page_size;
+			unsigned long long off = p_vaddr % PAGE;
 			void *align_addr = (void *)(p_vaddr - off);
-			size_t map_size = (size_t)(((p_memsz + off + page_size - 1) / page_size) * page_size);
+			size_t map_size = (size_t)(((p_memsz + off + PAGE - 1) / PAGE) * PAGE);
 
 			void *mapped_addr = mmap(align_addr, map_size, prot, flags, -1, 0);
 
@@ -91,8 +96,14 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 			if (p_memsz > p_filesz) {
 				memset((void *)(p_vaddr + p_filesz), 0, (size_t)(p_memsz - p_filesz));
 			}
-
+			if (phdr_vaddr == 0 && phoff >= p_offset && phoff < p_offset + p_filesz) {
+				phdr_vaddr = p_vaddr + (phoff - p_offset);
+			}
 		}
+	}
+
+	if (phdr_vaddr == 0) {
+		phdr_vaddr = (unsigned long)pht;
 	}
 
 	/**
@@ -102,13 +113,12 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 *	- Use mprotect() or map with the correct permissions directly using mmap().
 	 */
 	for (unsigned short i = 0; i < phnum; i++) {
-		char *pht_ptr = pht + i * 56;
+		char *pht_ptr = pht + i * phentsize;
 		unsigned int p_type = *(unsigned int *)pht_ptr;
 		unsigned int p_flags = *(unsigned int *)(pht_ptr + 4);
+		int prot = 0;
 
 		if (p_type == 1) {
-			int prot = 0;
-			
 			if (p_flags % 2 != 0) {
 				prot |= PROT_EXEC;
 			}
@@ -121,10 +131,9 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 		
 			unsigned long long p_vaddr = *(unsigned long long *)(pht_ptr + 16);
 			unsigned long long p_memsz = *(unsigned long long *)(pht_ptr + 40);
-			int page_size = 4096;
-			unsigned long long off = p_vaddr % page_size;
+			unsigned long long off = p_vaddr % PAGE;
 			void *align_addr = (void *)(p_vaddr - off);
-			size_t map_size = (size_t)(((p_memsz + off + page_size - 1) / page_size) * page_size);
+			size_t map_size = (size_t)(((p_memsz + off + PAGE - 1) / PAGE) * PAGE);
 
 			if (mprotect(align_addr, map_size, prot) == -1) {
 				exit(6);
@@ -140,6 +149,96 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Note: Beware of the AT_RANDOM, AT_PHDR entries, the application will crash if you do not set them up properly.
 	 */
 	void *sp = NULL;
+	unsigned long *stack = (unsigned long *)mmap(NULL, STACK, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	if (stack == MAP_FAILED) {
+		exit(7);
+	}
+
+	sp = (void *)((unsigned long)stack + STACK);
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
+
+	unsigned char rand_bytes[16];
+	int urandom_fd = open("/dev/urandom", O_RDONLY);
+	if (urandom_fd >= 0) {
+		read(urandom_fd, rand_bytes, 16);
+		close(urandom_fd);
+	} else {
+		srand(getpid());
+		for (int i = 0; i < 16; i++) {
+			rand_bytes[i] = (unsigned char)(rand() % 256);
+		}
+	}
+
+	memcpy((void *)((unsigned long)sp - 16), rand_bytes, 16);
+	unsigned long random_addr = (unsigned long)(sp - 16);
+
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = 0;
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = AT_NULL;
+
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = random_addr;
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = AT_RANDOM;
+
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = phnum;
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = AT_PHNUM;
+
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = phentsize;
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = AT_PHENT;
+
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = phdr_vaddr;
+	sp = (unsigned long*)sp - 1;
+	*((unsigned long*)sp) = AT_PHDR;
+
+	int envc = 0;
+	while (envp[envc] != NULL) {
+		envc++;
+	}
+
+	unsigned long envp_addrs[envc + 1];
+	for (int i = envc - 1; i >= 0; i--) {
+		int len = strlen(envp[i]) + 1;
+		sp = (char *)sp - len;
+		memcpy(sp, envp[i], len);
+		envp_addrs[i] = (unsigned long)sp;
+	}
+	envp_addrs[envc] = 0;
+
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
+
+	unsigned long argv_addrs[argc + 1];
+	for (int i = argc - 1; i >= 0; i--) {
+		int len = strlen(argv[i]) + 1;
+		sp = (char *)sp - len;
+		memcpy(sp, argv[i], len);
+		argv_addrs[i] = (unsigned long)sp;
+	}
+	argv_addrs[argc] = 0;
+
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
+
+	for (int i = envc; i >= 0; i--) {
+        sp = (unsigned long *)sp - 1;
+        *((unsigned long *)sp) = envp_addrs[i];
+    }
+    
+    for (int i = argc; i >= 0; i--) {
+        sp = (unsigned long *)sp - 1;
+        *((unsigned long *)sp) = argv_addrs[i];
+    }
+
+    sp = (unsigned long *)sp - 1;
+    *((unsigned long *)sp) = (unsigned long)argc;
+
+	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
 
 	/**
 	 * TODO: Support Static PIE Executables
@@ -151,7 +250,6 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	// TODO: Set the entry point and the stack pointer
 	unsigned long long ent = *(unsigned long long *)(elf_contents + 24);
 	void (*entry)() = (void (*)())ent;
-	entry();
 
 	// Transfer control
 	__asm__ __volatile__(
