@@ -12,7 +12,7 @@
 #include <elf.h>
 
 #define PAGE 4096
-#define STACK 8 * 1024 * 1024 //folosim 8MB pt stiva (Linux standard)
+#define STACK (8 * 1024 * 1024) //folosim 8MB pt stiva (Linux standard)
 
 void *map_elf(const char *filename)
 {
@@ -90,21 +90,19 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 			void *mapped_addr = mmap(align_addr, map_size, prot, flags, -1, 0);
 
 			if (mapped_addr == MAP_FAILED) {
-				exit(5);
+				fprintf(stderr, "mmap failed\n");
+				exit(1);
 			}
-			memcpy((void*)p_vaddr, elf_contents + p_offset, p_filesz);
-			if (p_memsz > p_filesz) {
+			memcpy((void *)p_vaddr, elf_contents + p_offset, p_filesz);
+			if (p_memsz > p_filesz)
 				memset((void *)(p_vaddr + p_filesz), 0, (size_t)(p_memsz - p_filesz));
-			}
-			if (phdr_vaddr == 0 && phoff >= p_offset && phoff < p_offset + p_filesz) {
+			if (phdr_vaddr == 0 && phoff >= p_offset && phoff < p_offset + p_filesz)
 				phdr_vaddr = p_vaddr + (phoff - p_offset);
-			}
 		}
 	}
 
-	if (phdr_vaddr == 0) {
+	if (phdr_vaddr == 0)
 		phdr_vaddr = (unsigned long)pht;
-	}
 
 	/**
 	 * TODO: Load Memory Regions with Correct Permissions
@@ -119,16 +117,13 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 		int prot = 0;
 
 		if (p_type == 1) {
-			if (p_flags % 2 != 0) {
+			if (p_flags % 2 != 0)
 				prot |= PROT_EXEC;
-			}
-			if ((p_flags / 2) % 2 != 0) {
+			if ((p_flags / 2) % 2 != 0)
 				prot |= PROT_WRITE;
-			}
-			if ((p_flags / 4) % 2 != 0) {
+			if ((p_flags / 4) % 2 != 0)
 				prot |= PROT_READ;
-			}
-		
+
 			unsigned long long p_vaddr = *(unsigned long long *)(pht_ptr + 16);
 			unsigned long long p_memsz = *(unsigned long long *)(pht_ptr + 40);
 			unsigned long long off = p_vaddr % PAGE;
@@ -136,7 +131,8 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 			size_t map_size = (size_t)(((p_memsz + off + PAGE - 1) / PAGE) * PAGE);
 
 			if (mprotect(align_addr, map_size, prot) == -1) {
-				exit(6);
+				fprintf(stderr, "mprotect failed\n");
+				exit(1);
 			}
 		}
 	}
@@ -152,60 +148,56 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	unsigned long *stack = (unsigned long *)mmap(NULL, STACK, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 	if (stack == MAP_FAILED) {
-		exit(7);
+		fprintf(stderr, "mmap failed\n");
+		exit(1);
 	}
 
 	sp = (void *)((unsigned long)stack + STACK);
 	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
 
 	unsigned char rand_bytes[16];
-	int urandom_fd = open("/dev/urandom", O_RDONLY);
-	if (urandom_fd >= 0) {
-		read(urandom_fd, rand_bytes, 16);
-		close(urandom_fd);
-	} else {
-		srand(getpid());
-		for (int i = 0; i < 16; i++) {
-			rand_bytes[i] = (unsigned char)(rand() % 256);
-		}
-	}
+
+	for (int i = 0; i < 16; i++)
+		rand_bytes[i] = (unsigned char)(rand() % 256);
 
 	memcpy((void *)((unsigned long)sp - 16), rand_bytes, 16);
 	unsigned long random_addr = (unsigned long)(sp - 16);
 
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = 0;
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = AT_NULL;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = 0;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_NULL;
 
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = random_addr;
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = AT_RANDOM;
+	sp = (unsigned long  *)sp - 1;
+	*((unsigned long *)sp) = random_addr;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_RANDOM;
 
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = phnum;
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = AT_PHNUM;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = phnum;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_PHNUM;
 
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = phentsize;
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = AT_PHENT;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = phentsize;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_PHENT;
 
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = phdr_vaddr;
-	sp = (unsigned long*)sp - 1;
-	*((unsigned long*)sp) = AT_PHDR;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = phdr_vaddr;
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = AT_PHDR;
 
 	int envc = 0;
-	while (envp[envc] != NULL) {
+
+	while (envp[envc] != NULL)
 		envc++;
-	}
 
 	unsigned long envp_addrs[envc + 1];
+
 	for (int i = envc - 1; i >= 0; i--) {
 		int len = strlen(envp[i]) + 1;
+
 		sp = (char *)sp - len;
 		memcpy(sp, envp[i], len);
 		envp_addrs[i] = (unsigned long)sp;
@@ -215,8 +207,10 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
 
 	unsigned long argv_addrs[argc + 1];
+
 	for (int i = argc - 1; i >= 0; i--) {
 		int len = strlen(argv[i]) + 1;
+
 		sp = (char *)sp - len;
 		memcpy(sp, argv[i], len);
 		argv_addrs[i] = (unsigned long)sp;
@@ -226,17 +220,17 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
 
 	for (int i = envc; i >= 0; i--) {
-        sp = (unsigned long *)sp - 1;
-        *((unsigned long *)sp) = envp_addrs[i];
-    }
-    
-    for (int i = argc; i >= 0; i--) {
-        sp = (unsigned long *)sp - 1;
-        *((unsigned long *)sp) = argv_addrs[i];
-    }
+		sp = (unsigned long *)sp - 1;
+		*((unsigned long *)sp) = envp_addrs[i];
+	}
 
-    sp = (unsigned long *)sp - 1;
-    *((unsigned long *)sp) = (unsigned long)argc;
+	for (int i = argc; i >= 0; i--) {
+		sp = (unsigned long *)sp - 1;
+		*((unsigned long *)sp) = argv_addrs[i];
+	}
+
+	sp = (unsigned long *)sp - 1;
+	*((unsigned long *)sp) = (unsigned long)argc;
 
 	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
 
@@ -246,6 +240,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Adjust virtual addresses of segments and entry point by load_base.
 	 * Stack setup (argc, argv, envp, auxv) same as above.
 	 */
+
 
 	// TODO: Set the entry point and the stack pointer
 	unsigned long long ent = *(unsigned long long *)(elf_contents + 24);
