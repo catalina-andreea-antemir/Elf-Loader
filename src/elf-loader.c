@@ -144,7 +144,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 *	- auxv vector (with entries like AT_PHDR, AT_PHENT, AT_PHNUM, etc.)
 	 * Note: Beware of the AT_RANDOM, AT_PHDR entries, the application will crash if you do not set them up properly.
 	 */
-	void *sp = NULL;
+	//void *sp = NULL;
 	unsigned long *stack = (unsigned long *)mmap(NULL, STACK, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 	if (stack == MAP_FAILED) {
@@ -152,7 +152,8 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 		exit(1);
 	}
 
-	sp = (void *)((unsigned long)stack + STACK);
+	void *sp = (void *)((unsigned long)stack + STACK);
+
 	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
 
 	unsigned char rand_bytes[16];
