@@ -153,7 +153,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	}
 
 	sp = (void *)((unsigned long)stack + STACK);
-	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
+	sp = (void *)((unsigned long)sp & ~15UL);
 
 	unsigned char rand_bytes[16];
 
@@ -204,7 +204,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	}
 	envp_addrs[envc] = 0;
 
-	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
+	sp = (void *)((unsigned long)sp & ~7UL);
 
 	unsigned long argv_addrs[argc + 1];
 
@@ -217,7 +217,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	}
 	argv_addrs[argc] = 0;
 
-	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 8));
+	sp = (void *)((unsigned long)sp & ~7UL);
 
 	for (int i = envc; i >= 0; i--) {
 		sp = (unsigned long *)sp - 1;
@@ -232,7 +232,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	sp = (unsigned long *)sp - 1;
 	*((unsigned long *)sp) = (unsigned long)argc;
 
-	sp = (void *)((unsigned long)sp - ((unsigned long)sp % 16));
+	sp = (void *)((unsigned long)sp & ~15UL);
 
 	/**
 	 * TODO: Support Static PIE Executables
