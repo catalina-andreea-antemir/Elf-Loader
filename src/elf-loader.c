@@ -64,6 +64,21 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * For each PT_LOAD segment:
 	 * - Map the segments in memory. Permissions can be RWX for now.
 	 */
+	unsigned short e_type = *(unsigned short *)(elf_contents + 16);
+	unsigned long long load_base = 0;
+
+	if (e_type == 3) {
+		void *base = mmap(NULL, 0x100000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+		if (base == MAP_FAILED) {
+			fprintf(stderr, "mmap failed\n");
+			exit(1);
+		}
+		load_base = (unsigned long long)base;
+
+		munmap(base, 0x100000);
+	}
+
 	unsigned long long phoff = *(unsigned long long *)(elf_contents + 32);
 	unsigned short phnum = *(unsigned short *)(elf_contents + 56);
 	char *pht = (char *)(elf_contents + phoff);
@@ -83,8 +98,9 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 			int prot = PROT_READ | PROT_WRITE | PROT_EXEC;
 			int flags = MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED;
 
-			unsigned long long off = p_vaddr % PAGE;
-			void *align_addr = (void *)(p_vaddr - off);
+			unsigned long long load_vaddr = p_vaddr + load_base;
+			unsigned long long off = load_vaddr % PAGE;
+			void *align_addr = (void *)(load_vaddr - off);
 			size_t map_size = (size_t)(((p_memsz + off + PAGE - 1) / PAGE) * PAGE);
 
 			void *mapped_addr = mmap(align_addr, map_size, prot, flags, -1, 0);
@@ -93,16 +109,16 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 				fprintf(stderr, "mmap failed\n");
 				exit(1);
 			}
-			memcpy((void *)p_vaddr, elf_contents + p_offset, p_filesz);
+			memcpy((void *)load_vaddr, elf_contents + p_offset, p_filesz);
 			if (p_memsz > p_filesz)
-				memset((void *)(p_vaddr + p_filesz), 0, (size_t)(p_memsz - p_filesz));
+				memset((void *)(load_vaddr + p_filesz), 0, (size_t)(p_memsz - p_filesz));
 			if (phdr_vaddr == 0 && phoff >= p_offset && phoff < p_offset + p_filesz)
-				phdr_vaddr = p_vaddr + (phoff - p_offset);
+				phdr_vaddr = load_vaddr + (phoff - p_offset);
 		}
 	}
 
 	if (phdr_vaddr == 0)
-		phdr_vaddr = (unsigned long)pht;
+		phdr_vaddr = (unsigned long)pht + load_base;
 
 	/**
 	 * TODO: Load Memory Regions with Correct Permissions
@@ -126,8 +142,9 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 
 			unsigned long long p_vaddr = *(unsigned long long *)(pht_ptr + 16);
 			unsigned long long p_memsz = *(unsigned long long *)(pht_ptr + 40);
-			unsigned long long off = p_vaddr % PAGE;
-			void *align_addr = (void *)(p_vaddr - off);
+			unsigned long long load_vaddr = p_vaddr + load_base;
+			unsigned long long off = load_vaddr % PAGE;
+			void *align_addr = (void *)(load_vaddr - off);
 			size_t map_size = (size_t)(((p_memsz + off + PAGE - 1) / PAGE) * PAGE);
 
 			if (mprotect(align_addr, map_size, prot) == -1) {
@@ -144,6 +161,15 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 *	- auxv vector (with entries like AT_PHDR, AT_PHENT, AT_PHNUM, etc.)
 	 * Note: Beware of the AT_RANDOM, AT_PHDR entries, the application will crash if you do not set them up properly.
 	 */
+
+	/**
+	 * TODO: Support Static PIE Executables
+	 * Map PT_LOAD segments at a random load base.
+	 * Adjust virtual addresses of segments and entry point by load_base.
+	 * Stack setup (argc, argv, envp, auxv) same as above.
+	 */
+
+	void *sp = NULL;
 	void *stack = mmap(NULL, STACK, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 	if (stack == MAP_FAILED) {
@@ -151,8 +177,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 		exit(1);
 	}
 
-	void *sp = (void *)((unsigned long)stack + STACK);
-
+	sp = (void *)((unsigned long)stack + STACK);
 	sp = (unsigned long *)sp - 2;
 	unsigned char rand_bytes[16];
 
@@ -160,7 +185,6 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 		rand_bytes[i] = (unsigned char)(rand() % 256);
 	memcpy(sp, rand_bytes, 16);
 	unsigned long random_addr = (unsigned long)sp;
-
 	int envc = 0;
 
 	while (envp[envc] != NULL)
@@ -195,6 +219,13 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	*((unsigned long *)sp) = random_addr;
 	sp = (unsigned long *)sp - 1;
 	*((unsigned long *)sp) = AT_RANDOM;
+
+	if (e_type == 3) {
+		sp = (unsigned long *)sp - 1;
+		*((unsigned long *)sp) = load_base;
+		sp = (unsigned long *)sp - 1;
+		*((unsigned long *)sp) = AT_BASE;
+	}
 
 	sp = (unsigned long *)sp - 1;
 	*((unsigned long *)sp) = PAGE;
@@ -232,20 +263,13 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 		*((unsigned long *)sp) = argv_addrs[i];
 	}
 
-	// Push argc
 	sp = (unsigned long *)sp - 1;
 	*((unsigned long *)sp) = argc;
 
-	/**
-	 * TODO: Support Static PIE Executables
-	 * Map PT_LOAD segments at a random load base.
-	 * Adjust virtual addresses of segments and entry point by load_base.
-	 * Stack setup (argc, argv, envp, auxv) same as above.
-	 */
-
-
 	// TODO: Set the entry point and the stack pointer
 	unsigned long long ent = *(unsigned long long *)(elf_contents + 24);
+
+	ent += load_base;
 	void (*entry)() = (void (*)())ent;
 
 	// Transfer control
